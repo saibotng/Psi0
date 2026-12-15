@@ -269,10 +269,14 @@ class FinetuneTrainer(Trainer):
         # flash_attention_2 with fp32 weights only logs a warning: its kernels see
         # bf16 tensors anyway because the projections run under autocast.
         overwatch.info(f"Loading VLM weights in {dtype}")
+        # sdpa when flash-attn is not installed (it has no wheel for every torch/CUDA
+        # combination), like Psi0Model does for serving
+        from transformers.utils import is_flash_attn_2_available
+        attn_implementation = "flash_attention_2" if is_flash_attn_2_available() else "sdpa"
         try:
             vlm_model = Qwen3VLForConditionalGeneration.from_pretrained(
                 self.model_cfg.model_name_or_path,
-                attn_implementation="flash_attention_2",
+                attn_implementation=attn_implementation,
                 dtype=dtype
             )
         except HFValidationError as e:
