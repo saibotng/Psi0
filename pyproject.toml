@@ -40,8 +40,17 @@ psi = ["assets/*"]
 
 [tool.uv.sources]
 psi = { path = ".", editable = true }
+# CUDA 12.8 builds: PyPI's torch 2.7.0 is built for CUDA 12.6, without kernels for
+# Blackwell GPUs (sm_120, e.g. RTX 5090)
+torch = { index = "pytorch-cu128" }
+torchvision = { index = "pytorch-cu128" }
 #simple = { path = "third_party/SIMPLE", editable = true }
 #nvidia-curobo = { path = "third_party/SIMPLE/third_party/curobo", editable = true }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
 
 [tool.uv.workspace]
 members = ["packages/*"]
