@@ -66,7 +66,6 @@ PREDICT_HORIZON = 30          # H
 MIN_EXEC_HORIZON = 15         # s_min
 DELAY_BUFFER_SIZE = 6         # delay_buffer_size
 D_INIT = 6                    # d_init 
-CTRL_PERIOD_SEC = 1. / 30     # 30Hz
 
 
 def shift_and_pad_action_chunk(action_chunk: np.ndarray, steps: int) -> np.ndarray:
@@ -341,6 +340,7 @@ class Server:
         enable_rtc: bool = False,
         action_exec_horizon: int | None = None,
         dashboard: bool = False,
+        ctrl_hz: float = 30.0,
     ):
         # Set up the dashboard BEFORE any logging: it only engages on a TTY, and when
         # it does the log handlers are swapped for a file one first, so the model-load
@@ -367,6 +367,9 @@ class Server:
         self.run_dir = run_dir
         self.ckpt_step = ckpt_step
         self.enable_rtc = enable_rtc
+        # Must match the fps of the training data: SONIC records at 50 Hz, and every
+        # control tick consumes one action of the chunk.
+        self.ctrl_period_sec = 1.0 / ctrl_hz
 
         assert osp.exists(run_dir), f"run_dir {run_dir} does not exist!"
         assert osp.exists(run_dir / "checkpoints" / f"ckpt_{ckpt_step}"), f"ckpt {ckpt_step} does not exist!"
@@ -647,7 +650,7 @@ class Server:
                         self._obs_hz_ema = inst_hz if self._obs_hz_ema is None \
                             else 0.9 * self._obs_hz_ema + 0.1 * inst_hz
                         update_dashboard(obs_hz=self._obs_hz_ema,
-                                         obs_hz_target=1.0 / CTRL_PERIOD_SEC)
+                                         obs_hz_target=1.0 / self.ctrl_period_sec)
                     # print(f"[WebSocket] receive_obs interval: {interval} seconds")
 
                     payload = json.loads(data)
@@ -825,7 +828,7 @@ class Server:
 
     def _control_loop(self, gen: int):
         """
-        Control loop: Execute controller.step strictly every CTRL_PERIOD_SEC
+        Control loop: Execute controller.step strictly every ctrl period
         And expect at next time, the obs_next sent from client is the one after executing the action
 
         Owned by connection generation `gen`; it must never drive, or post actions to,
@@ -834,7 +837,7 @@ class Server:
         next_tick = time.perf_counter()
         prev_tick = time.perf_counter()
         missed_ticks = 0
-        update_dashboard(ctrl_target_ms=CTRL_PERIOD_SEC * 1000)
+        update_dashboard(ctrl_target_ms=self.ctrl_period_sec * 1000)
 
         while not self._control_stop.is_set() and gen == self._conn_generation:
             # loop_start = time.time()
@@ -871,7 +874,7 @@ class Server:
             # print(f"[control loop] step took {elapsed:.1f}ms, version={self.action_version}")
             
             # 5. Wait until next ctrl period
-            next_tick += CTRL_PERIOD_SEC
+            next_tick += self.ctrl_period_sec
             sleep_time = next_tick - time.perf_counter()
             now = time.perf_counter()
             interval = now - prev_tick
@@ -952,7 +955,7 @@ class Server:
                 "min_exec_horizon": MIN_EXEC_HORIZON,
                 "delay_buffer_size": DELAY_BUFFER_SIZE,
                 "d_init": D_INIT,
-                "ctrl_period_sec": CTRL_PERIOD_SEC,
+                "ctrl_period_sec": self.ctrl_period_sec,
                 "mode": "train" if self.trained_rtc else "test_time",
                 "init_prev_enabled": self.use_init_prev,
                 "max_delay": self.rtc_max_delay,
@@ -973,8 +976,8 @@ class Server:
         if self.dashboard and not dash_active:
             overwatch.warning("dashboard requested but stdout is not a TTY — falling back to line logs")
         if dash_active:
-            update_dashboard(obs_hz_target=1.0 / CTRL_PERIOD_SEC,
-                             ctrl_target_ms=CTRL_PERIOD_SEC * 1000,
+            update_dashboard(obs_hz_target=1.0 / self.ctrl_period_sec,
+                             ctrl_target_ms=self.ctrl_period_sec * 1000,
                              device=str(self.device), status="waiting for first obs")
             uvicorn_log_level = "warning"
             dash_thread = threading.Thread(
@@ -1035,7 +1038,8 @@ def serve(cfg: ServerConfig) -> None:
         cfg.device,
         cfg.rtc,
         cfg.action_exec_horizon,
-        dashboard=cfg.dashboard)
+        dashboard=cfg.dashboard,
+        ctrl_hz=cfg.ctrl_hz)
     
     dprint("Server :: Spinning Up")
     server.run(cfg.host, cfg.port)
