@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dotenv import load_dotenv
-assert load_dotenv(), "Failed to load .env file. Make sure it exists and is properly formatted."
+load_dotenv()  # optional: settings and credentials may come from the environment instead
 import os
 import builtins
 import importlib
